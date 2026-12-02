@@ -26,7 +26,7 @@ def reset(samples=96):
     sc.render.engine = "CYCLES"
     try:
         prefs = bpy.context.preferences.addons["cycles"].preferences
-        prefs.compute_device_type = "CUDA"  # OptiX はこの版とドライバーで初期化に失敗した(FryRivals 2026-12-01)
+        prefs.compute_device_type = "CUDA"  # OptiX はこの版とドライバーで初期化に失敗した(2026-12-01)
         prefs.get_devices()
         if any(d.type == "CUDA" for d in prefs.devices):
             for d in prefs.devices:
