@@ -239,8 +239,31 @@ static func draw_bubble(ci: CanvasItem, p: Vector2, r: float, a: float) -> void:
 	ci.draw_circle(p + Vector2(-r * 0.35, -r * 0.35), maxf(1.2, r * 0.2), Color(1, 1, 1, 0.55 * a))
 
 
-# 海の背景: 上ほど明るい縦の濃淡と、斜めに差す光の帯。rect は塗る範囲(画面の余りまで)。still で光を止める。
+# 立体の絵(v0.4.0。Blender で tools/art/render.py → pack.py が assets/art/ に置く)。無ければ null で、各関数は前の図形で描く。
+static var _art := {}
+# 立体の絵が奥の壁へ落とす影(左上からの光なので右下へずらす)。絵がある時だけ描く
+const SHADOW := Color(0.0, 0.02, 0.04, 0.55)
+const SHADOW_OFF := Vector2(5, 7)
+
+
+static func art(name: String) -> Texture2D:
+	if not _art.has(name):
+		var p := "res://assets/art/%s.png" % name
+		_art[name] = load(p) if ResourceLoader.exists(p) else null
+	return _art[name]
+
+
+# 海の背景: 立体の海の底の絵を、rect を覆う大きさで真ん中に(はみ出しは切る)。絵が無ければ上ほど明るい縦の濃淡。
+# その上に斜めに差す光の帯。rect は塗る範囲(画面の余りまで)。still で光を止める。
 static func draw_sea(ci: CanvasItem, rect: Rect2, t: float, still := false) -> void:
+	var tex := art("sea")
+	if tex != null:
+		var ts := tex.get_size()
+		var k := maxf(rect.size.x / ts.x, rect.size.y / ts.y)
+		var src := Rect2((ts - rect.size / k) / 2.0, rect.size / k)
+		ci.draw_texture_rect_region(tex, rect, src)
+		draw_rays(ci, rect, t, still)
+		return
 	var steps := 16
 	for i in steps:
 		var y0 := rect.position.y + rect.size.y * i / float(steps)
@@ -281,7 +304,22 @@ const BLOCK_LIP := 6
 static var _blocks := {}
 
 
-static func draw_block(ci: CanvasItem, rect: Rect2, open: int) -> void:
+static func draw_block(ci: CanvasItem, rect: Rect2, open: int, tint := Color.WHITE) -> void:
+	var atlas := art("wall")
+	if atlas != null:  # tint は影を描く時(絵がある時だけ使う)
+		# 4×4 の型(tools/art/pack.py): 横は 左の縁・中・右の縁・両方、縦は 上・中・下・上下
+		var cell := atlas.get_width() / 4.0
+		var cy := 3 if open & 3 == 3 else (0 if open & 1 else (2 if open & 2 else 1))
+		if open == 15 and rect.size.x > rect.size.y * 1.5:  # 横に長い 1 枚の板(タイトルの足場): 正方形の区画を並べる
+			var n := maxi(roundi(rect.size.x / rect.size.y), 2)
+			var w := rect.size.x / n
+			for i in n:
+				var cx := 0 if i == 0 else (2 if i == n - 1 else 1)
+				ci.draw_texture_rect_region(atlas, Rect2(rect.position.x + w * i, rect.position.y, w, rect.size.y), Rect2(cx * cell, cy * cell, cell, cell), tint)
+			return
+		var cx := 3 if open & 12 == 12 else (0 if open & 4 else (2 if open & 8 else 1))
+		ci.draw_texture_rect_region(atlas, rect, Rect2(cx * cell, cy * cell, cell, cell), tint)
+		return
 	var body := rect
 	if open & 2:  # 下が外: 下の 6 px は暗い厚み
 		body.size.y -= BLOCK_LIP
@@ -331,6 +369,20 @@ static func _block_boxes(open: int) -> Array:
 static func draw_tako(ci: CanvasItem, p: Vector2, sx: float, sy: float, color: Color, look := Vector2.ZERO,
 		legs := Vector2(0, 1), wiggle := 0.0, blink := false, r := 16.0) -> void:
 	var u := r / 16.0
+	var eye := Color(0.06, 0.07, 0.09, color.a)
+	# 立体の絵(体と足。足の揺れの 3 コマ)。足を legs の向きへ回し、sx・sy でつぶす。影は白い絵。目は下で重ねる
+	var white := color.r > 0.95 and color.g > 0.95 and color.b > 0.95
+	var tex := art("ghost" if white else "tako-%d" % (0 if wiggle < -0.5 else (2 if wiggle > 0.5 else 1)))
+	if tex != null:
+		var turn := Vector2(0, 1).angle_to(legs)
+		if not white:  # 奥の壁へ落ちる影(影のタコには付けない)
+			ci.draw_set_transform(p + SHADOW_OFF * u, turn, Vector2(sx, sy) * u)
+			ci.draw_texture_rect(tex, Rect2(-28, -28, 56, 56), false, Color(SHADOW, SHADOW.a * color.a))
+		ci.draw_set_transform(p, turn, Vector2(sx, sy) * u)
+		ci.draw_texture_rect(tex, Rect2(-28, -28, 56, 56), false, Color(1, 1, 1, color.a))
+		ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+		_draw_eyes(ci, p, sx, sy, u, eye, color.a, look, blink)
+		return
 	var pts := PackedVector2Array()
 	for k in 24:
 		var a := TAU * k / 24.0
@@ -342,11 +394,14 @@ static func draw_tako(ci: CanvasItem, p: Vector2, sx: float, sy: float, color: C
 		var base := p + (legs * (r - 3.0 * u) + n * (o * 7.0 * u)) * Vector2(sx, sy)
 		ci.draw_line(base, base + legs * 9.0 * u + n * (o * 2.5 + w) * u, color, 3.0 * u, true)
 	ci.draw_colored_polygon(pts, color)
-	var eye := Color(0.06, 0.07, 0.09, color.a)
+	_draw_eyes(ci, p, sx, sy, u, eye, color.a, look, blink)
+
+
+static func _draw_eyes(ci: CanvasItem, p: Vector2, sx: float, sy: float, u: float, eye: Color, a: float, look: Vector2, blink: bool) -> void:
 	for side: float in [-1.0, 1.0]:
 		var e := p + Vector2(side * 5.5 * sx, -3.0 * sy) * u + look * 2.0 * u
 		if blink:
 			ci.draw_line(e - Vector2(2.6, 0) * u, e + Vector2(2.6, 0) * u, eye, 1.6 * u, true)
 		else:
 			ci.draw_circle(e, 2.6 * u, eye)
-			ci.draw_circle(e + Vector2(-0.8, -0.9) * u, 0.9 * u, Color(1, 1, 1, 0.9 * color.a))
+			ci.draw_circle(e + Vector2(-0.8, -0.9) * u, 0.9 * u, Color(1, 1, 1, 0.9 * a))

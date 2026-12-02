@@ -70,6 +70,7 @@ func _draw() -> void:
 		var y0 := float(tower.seg_top_row(i) * B.TILE)
 		draw_rect(Rect2(0, y0, B.VIEW_W, B.ROWS * t), Kit.C_BG.lerp(Kit.C_FIELD_TOP, i / float(B.SEGMENTS)))
 	draw_rect(Rect2(0, 0, B.VIEW_W, B.GOAL_ROWS * t), Kit.C_FIELD_TOP)
+	_draw_deep(top)
 	_draw_water(top)
 	var shake := {}
 	for b: Dictionary in climb.snapshot()["brittle"]:
@@ -81,6 +82,7 @@ func _draw() -> void:
 			_dotted(Rect2(int(b["col"]) * t, int(b["row"]) * t, t, t).grow(-3), Color(Kit.C_BRITTLE, a))
 	var r0 := maxi(floori(top / t) - 1, 0)
 	var r1 := mini(floori(bottom / t) + 1, grid.rows - 1)
+	_draw_shadows(grid, r0, r1, t)
 	for row in range(r0, r1 + 1):
 		for col in grid.cols:
 			var k: int = grid.kind(col, row)
@@ -93,15 +95,23 @@ func _draw() -> void:
 					if (row - (B.GOAL_ROWS - 1)) % B.ROWS == 0 and col >= 7 and col <= 10:
 						draw_line(rect.position, rect.position + Vector2(t, 0), Kit.C_LEDGE, 2.0)
 				Grid.SLICK:
-					draw_rect(rect, Kit.C_SLICK)
+					var ice := Kit.art("slick")
+					if ice != null:
+						draw_texture_rect(ice, rect, false)
+					else:
+						draw_rect(rect, Kit.C_SLICK)
 					var dark := Color(1, 1, 1, 0.75)
 					for s: float in [0.2, 0.5, 0.8]:
 						draw_line(rect.position + Vector2(s * t - 6, t - 4), rect.position + Vector2(s * t + 6, 4), dark, 1.5, true)
 				Grid.SPIKE:
-					for h in 2:
-						var x0 := rect.position.x + h * t / 2.0
-						draw_colored_polygon(PackedVector2Array([Vector2(x0 + 1, rect.end.y), Vector2(x0 + t / 4.0, rect.position.y + 4),
-							Vector2(x0 + t / 2.0 - 1, rect.end.y)]), Kit.C_SPIKE)
+					var sp := Kit.art("spike")
+					if sp != null:
+						draw_texture_rect(sp, rect, false)
+					else:
+						for h in 2:
+							var x0 := rect.position.x + h * t / 2.0
+							draw_colored_polygon(PackedVector2Array([Vector2(x0 + 1, rect.end.y), Vector2(x0 + t / 4.0, rect.position.y + 4),
+								Vector2(x0 + t / 2.0 - 1, rect.end.y)]), Kit.C_SPIKE)
 				Grid.BRITTLE:
 					var left: int = shake.get(row * grid.cols + col, -1)
 					var off := Vector2.ZERO
@@ -123,6 +133,42 @@ func _draw() -> void:
 	if ghost != null and not ghost.is_over():
 		Kit.draw_tako(self, Vector2(ghost.x, ghost.y), 1.0, 1.0, Color(1, 1, 1, 0.35))
 	_draw_tako()
+
+
+# 塔の奥の石積み(v0.4.0): 縦に繰り返す絵を、塔の半分の速さで流して薄く重ねる(奥行き)。絵が無ければ描かない
+const DEEP_ALPHA := 0.18
+const DEEP_PARALLAX := 0.5
+
+
+func _draw_deep(top: float) -> void:
+	var tex := Kit.art("deep")
+	if tex == null:
+		return
+	var h := float(B.VIEW_H)
+	var o := fposmod(-top * DEEP_PARALLAX, h)
+	for k in 2:
+		draw_texture_rect(tex, Rect2(0, top + o - h + k * h, B.VIEW_W, h), false, Color(1, 1, 1, DEEP_ALPHA))
+
+
+# 立体のマスが奥の壁へ落とす影(v0.4.0)。マスより先に描くので、隣のマスの上には出ない。絵が無ければ描かない
+func _draw_shadows(grid: RefCounted, r0: int, r1: int, t: float) -> void:
+	if Kit.art("wall") == null:
+		return
+	for row in range(r0, r1 + 1):
+		for col in grid.cols:
+			var k: int = grid.kind(col, row)
+			if k == Grid.EMPTY:
+				continue
+			var rect := Rect2(Vector2(col * t, row * t) + Kit.SHADOW_OFF, Vector2(t, t))
+			match k:
+				Grid.WALL:
+					Kit.draw_block(self, rect, open_sides(grid, col, row), Kit.SHADOW)
+				Grid.SPIKE:
+					draw_texture_rect(Kit.art("spike"), rect, false, Kit.SHADOW)
+				Grid.SLICK:
+					draw_texture_rect(Kit.art("slick"), rect, false, Kit.SHADOW)
+				Grid.BRITTLE:
+					draw_texture_rect(Kit.art("brittle"), rect.grow(-3), false, Kit.SHADOW)
 
 
 # 壁のマスの外に出た辺(Kit.draw_block の open: 1 上・2 下・4 左・8 右)。隣が壁でない辺だけ縁を引く。塔の外の列は閉じた扱い(v0.3.1)。
@@ -150,7 +196,11 @@ func _draw_water(top: float) -> void:
 
 func _draw_brittle(c: Vector2, s: float, cracks: int) -> void:
 	var rect := Rect2(c - Vector2(s, s) / 2.0, Vector2(s, s))
-	draw_rect(rect, Color(Kit.C_BRITTLE, 0.35))
+	var sand := Kit.art("brittle")
+	if sand != null:
+		draw_texture_rect(sand, rect, false)
+	else:
+		draw_rect(rect, Color(Kit.C_BRITTLE, 0.35))
 	_dotted(rect, Kit.C_BRITTLE)
 	var lines := [[Vector2(-0.3, -0.35), Vector2(0.05, 0.0), Vector2(-0.1, 0.35)], [Vector2(0.05, 0.0), Vector2(0.35, 0.15)],
 		[Vector2(0.05, 0.0), Vector2(0.25, -0.35)], [Vector2(-0.1, 0.35), Vector2(-0.35, 0.2)]]
